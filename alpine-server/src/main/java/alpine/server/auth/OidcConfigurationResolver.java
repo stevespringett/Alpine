@@ -42,17 +42,20 @@ public class OidcConfigurationResolver {
 
     private static final OidcConfigurationResolver INSTANCE = new OidcConfigurationResolver(
             Config.getInstance().getPropertyAsBoolean(Config.AlpineKey.OIDC_ENABLED),
-            Config.getInstance().getProperty(Config.AlpineKey.OIDC_ISSUER)
+            Config.getInstance().getProperty(Config.AlpineKey.OIDC_ISSUER),
+            Config.getInstance().getProperty(Config.AlpineKey.OIDC_CLIENT_ID)
     );
     private static final Logger LOGGER = Logger.getLogger(OidcConfigurationResolver.class);
     static final String CONFIGURATION_CACHE_KEY = "OIDC_CONFIGURATION";
 
     private final boolean oidcEnabled;
     private final String issuer;
+    private final String clientId;
 
-    OidcConfigurationResolver(final boolean oidcEnabled, final String issuer) {
+    OidcConfigurationResolver(final boolean oidcEnabled, final String issuer, final String clientId) {
         this.oidcEnabled = oidcEnabled;
         this.issuer = issuer;
+        this.clientId = clientId;
     }
 
     public static OidcConfigurationResolver getInstance() {
@@ -73,6 +76,11 @@ public class OidcConfigurationResolver {
 
         if (issuer == null) {
             LOGGER.error("Cannot resolve OIDC configuration: No issuer provided");
+            return null;
+        }
+
+        if (clientId == null || clientId.isBlank()) {
+            LOGGER.error("Cannot resolve OIDC configuration: No client ID provided");
             return null;
         }
 

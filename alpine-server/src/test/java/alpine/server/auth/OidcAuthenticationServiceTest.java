@@ -131,27 +131,50 @@ public class OidcAuthenticationServiceTest {
     }
 
     @Test
-    public void authenticateShouldAuthenticateExistingUserWithUserInfo() throws Exception {
-        OidcUser existingUser;
+    public void authenticateShouldThrowWhenOnlyAccessTokenIsProvided() throws Exception {
         try (final var qm = new AlpineQueryManager()) {
-            existingUser = new OidcUser();
+            final var existingUser = new OidcUser();
             existingUser.setUsername("username");
             existingUser.setSubjectIdentifier("subject");
-            existingUser = qm.persist(existingUser);
+            qm.persist(existingUser);
         }
 
         final var profile = new OidcProfile();
-        profile.setSubject(existingUser.getSubjectIdentifier());
-        profile.setUsername(existingUser.getUsername());
+        profile.setSubject("subject");
+        profile.setUsername("username");
         Mockito.when(userInfoAuthenticatorMock.authenticate(ArgumentMatchers.eq(ACCESS_TOKEN), ArgumentMatchers.any(OidcProfileCreator.class))).thenReturn(profile);
 
-        final var authService = new OidcAuthenticationService(configMock, oidcConfigurationMock, null, userInfoAuthenticatorMock, null, ACCESS_TOKEN);
+        final var authService = new OidcAuthenticationService(configMock, oidcConfigurationMock, idTokenAuthenticatorMock, userInfoAuthenticatorMock, null, ACCESS_TOKEN);
 
-        final var authenticatedUser = (OidcUser) authService.authenticate();
-        Assertions.assertThat(authenticatedUser.getId()).isEqualTo(existingUser.getId());
-        Assertions.assertThat(authenticatedUser.getUsername()).isEqualTo(existingUser.getUsername());
-        Assertions.assertThat(authenticatedUser.getTeams()).isNullOrEmpty();
-        Assertions.assertThat(authenticatedUser.getEmail()).isNull();
+        Assertions.assertThatExceptionOfType(AlpineAuthenticationException.class)
+                .isThrownBy(authService::authenticate)
+                .satisfies(exception -> assertThat(exception.getCauseType())
+                        .isEqualTo(AlpineAuthenticationException.CauseType.INVALID_CREDENTIALS));
+    }
+
+    @Test
+    public void authenticateShouldThrowWhenUserInfoSubjectDiffersFromIdTokenSubject() throws Exception {
+        Mockito.when(configMock.getPropertyAsBoolean(ArgumentMatchers.eq(Config.AlpineKey.OIDC_USER_PROVISIONING))).thenReturn(true);
+        Mockito.when(configMock.getPropertyAsBoolean(ArgumentMatchers.eq(Config.AlpineKey.OIDC_TEAM_SYNCHRONIZATION))).thenReturn(true);
+        Mockito.when(configMock.getProperty(ArgumentMatchers.eq(Config.AlpineKey.OIDC_TEAMS_CLAIM))).thenReturn("groups");
+
+        final var idTokenProfile = new OidcProfile();
+        idTokenProfile.setSubject("subject");
+        idTokenProfile.setUsername("username");
+        Mockito.when(idTokenAuthenticatorMock.authenticate(ArgumentMatchers.eq(ID_TOKEN), ArgumentMatchers.any(OidcProfileCreator.class))).thenReturn(idTokenProfile);
+
+        final var userInfoProfile = new OidcProfile();
+        userInfoProfile.setSubject("otherSubject");
+        userInfoProfile.setUsername("otherUsername");
+        userInfoProfile.setGroups(List.of("groupName"));
+        Mockito.when(userInfoAuthenticatorMock.authenticate(ArgumentMatchers.eq(ACCESS_TOKEN), ArgumentMatchers.any(OidcProfileCreator.class))).thenReturn(userInfoProfile);
+
+        final var authService = new OidcAuthenticationService(configMock, oidcConfigurationMock, idTokenAuthenticatorMock, userInfoAuthenticatorMock, ID_TOKEN, ACCESS_TOKEN);
+
+        Assertions.assertThatExceptionOfType(AlpineAuthenticationException.class)
+                .isThrownBy(authService::authenticate)
+                .satisfies(exception -> assertThat(exception.getCauseType())
+                        .isEqualTo(AlpineAuthenticationException.CauseType.INVALID_CREDENTIALS));
     }
 
     @Test
@@ -244,6 +267,7 @@ public class OidcAuthenticationServiceTest {
 
         final var userInfoProfile = new OidcProfile();
         userInfoProfile.setSubject("subject");
+        userInfoProfile.setUsername("otherUsername");
         userInfoProfile.setGroups(List.of("groupName"));
         Mockito.when(userInfoAuthenticatorMock.authenticate(ArgumentMatchers.eq(ACCESS_TOKEN), ArgumentMatchers.any(OidcProfileCreator.class))).thenReturn(userInfoProfile);
 
