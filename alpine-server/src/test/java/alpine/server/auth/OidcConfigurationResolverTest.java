@@ -46,12 +46,19 @@ public class OidcConfigurationResolverTest {
 
     @Test
     public void resolveShouldReturnNullWhenOidcIsNotEnabled(final WireMockRuntimeInfo wmRuntimeInfo) {
-        assertThat(new OidcConfigurationResolver(false, wmRuntimeInfo.getHttpBaseUrl()).resolve()).isNull();
+        assertThat(new OidcConfigurationResolver(false, wmRuntimeInfo.getHttpBaseUrl(), "clientId").resolve()).isNull();
     }
 
     @Test
     public void resolveShouldReturnNullWhenAuthorityIsNull() {
-        assertThat(new OidcConfigurationResolver(true, null).resolve()).isNull();
+        assertThat(new OidcConfigurationResolver(true, null, "clientId").resolve()).isNull();
+    }
+
+    @Test
+    public void resolveShouldReturnNullWhenClientIdIsNull(final WireMockRuntimeInfo wmRuntimeInfo) {
+        CacheManager.getInstance().put(OidcConfigurationResolver.CONFIGURATION_CACHE_KEY, new OidcConfiguration());
+
+        assertThat(new OidcConfigurationResolver(true, wmRuntimeInfo.getHttpBaseUrl(), null).resolve()).isNull();
     }
 
     @Test
@@ -59,7 +66,7 @@ public class OidcConfigurationResolverTest {
         final OidcConfiguration cachedConfiguration = new OidcConfiguration();
         CacheManager.getInstance().put(OidcConfigurationResolver.CONFIGURATION_CACHE_KEY, cachedConfiguration);
 
-        assertThat(new OidcConfigurationResolver(true, wmRuntimeInfo.getHttpBaseUrl()).resolve()).isEqualTo(cachedConfiguration);
+        assertThat(new OidcConfigurationResolver(true, wmRuntimeInfo.getHttpBaseUrl(), "clientId").resolve()).isEqualTo(cachedConfiguration);
     }
 
     @Test
@@ -68,7 +75,7 @@ public class OidcConfigurationResolverTest {
                 .willReturn(WireMock.aResponse()
                         .withStatus(HttpStatus.SC_NOT_FOUND)));
 
-        assertThat(new OidcConfigurationResolver(true, wmRuntimeInfo.getHttpBaseUrl()).resolve()).isNull();
+        assertThat(new OidcConfigurationResolver(true, wmRuntimeInfo.getHttpBaseUrl(), "clientId").resolve()).isNull();
         WireMock.verify(WireMock.getRequestedFor(WireMock.urlPathEqualTo(OPENID_CONFIGURATION_PATH)));
     }
 
@@ -80,7 +87,7 @@ public class OidcConfigurationResolverTest {
                         .withHeader(HttpHeaders.CONTENT_TYPE, ContentType.APPLICATION_JSON.getMimeType())
                         .withBody("<?xml version=\"1.0\" ?>")));
 
-        assertThat(new OidcConfigurationResolver(true, wmRuntimeInfo.getHttpBaseUrl()).resolve()).isNull();
+        assertThat(new OidcConfigurationResolver(true, wmRuntimeInfo.getHttpBaseUrl(), "clientId").resolve()).isNull();
         WireMock.verify(WireMock.getRequestedFor(WireMock.urlPathEqualTo(OPENID_CONFIGURATION_PATH)));
     }
 
@@ -98,14 +105,14 @@ public class OidcConfigurationResolverTest {
                                 "  \"subject_types_supported\": [\"public\",\"pairwise\"]" +
                                 "}")));
 
-        final OidcConfiguration oidcConfiguration = new OidcConfigurationResolver(true, wmRuntimeInfo.getHttpBaseUrl()).resolve();
+        final OidcConfiguration oidcConfiguration = new OidcConfigurationResolver(true, wmRuntimeInfo.getHttpBaseUrl(), "clientId").resolve();
         assertThat(oidcConfiguration).isNotNull();
         assertThat(oidcConfiguration.getIssuer()).isEqualTo(wmRuntimeInfo.getHttpBaseUrl());
         assertThat(oidcConfiguration.getUserInfoEndpointUri().toString()).isEqualTo(wmRuntimeInfo.getHttpBaseUrl() + "/protocol/openid-connect/userinfo");
         assertThat(oidcConfiguration.getJwksUri().toString()).isEqualTo(wmRuntimeInfo.getHttpBaseUrl() + "/protocol/openid-connect/certs");
 
         // On the next invocation, the configuration should be loaded from cache
-        assertThat(new OidcConfigurationResolver(true, wmRuntimeInfo.getHttpBaseUrl()).resolve()).isEqualTo(oidcConfiguration);
+        assertThat(new OidcConfigurationResolver(true, wmRuntimeInfo.getHttpBaseUrl(), "clientId").resolve()).isEqualTo(oidcConfiguration);
 
         // Only one request should've been made
         WireMock.verify(1, WireMock.getRequestedFor(WireMock.urlPathEqualTo(OPENID_CONFIGURATION_PATH)));
@@ -121,7 +128,7 @@ public class OidcConfigurationResolverTest {
 
         // Attempt to resolve.
         // Should try to use the configured HTTP proxy, which will fail.
-        assertThat(new OidcConfigurationResolver(true, wmRuntimeInfo.getHttpBaseUrl()).resolve()).isNull();
+        assertThat(new OidcConfigurationResolver(true, wmRuntimeInfo.getHttpBaseUrl(), "clientId").resolve()).isNull();
 
         // No request should've reached its target.
         WireMock.verify(0, WireMock.getRequestedFor(WireMock.urlPathEqualTo(OPENID_CONFIGURATION_PATH)));

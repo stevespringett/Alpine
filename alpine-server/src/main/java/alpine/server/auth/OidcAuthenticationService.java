@@ -46,15 +46,6 @@ public class OidcAuthenticationService implements AuthenticationService {
     private final String accessToken;
 
     /**
-     * @param accessToken The access token acquired by authenticating with an IdP
-     * @deprecated Use {@link #OidcAuthenticationService(String, String)} instead
-     */
-    @Deprecated
-    public OidcAuthenticationService(final String accessToken) {
-        this(Config.getInstance(), OidcConfigurationResolver.getInstance().resolve(), null, accessToken);
-    }
-
-    /**
      * @param idToken     The ID token acquired by authenticating with an IdP
      * @param accessToken The access token acquired by authenticating with an IdP
      * @since 1.10.0
@@ -98,14 +89,11 @@ public class OidcAuthenticationService implements AuthenticationService {
     /**
      * Authenticate a {@link Principal} using the provided credentials.
      * <p>
-     * If an ID token is provided, Alpine will validate it and source configured claims from it.
+     * An ID token is required. Alpine validates it and sources configured claims from it.
      * <p>
-     * If an access token is provided, Alpine will call the IdP's {@code /userinfo} endpoint with it
-     * to verify its validity, and source configured claims from the response.
-     * <p>
-     * If both access token and ID token are provided, the ID token takes precedence.
-     * When all configured claims are found in the ID token, {@code /userinfo} won't be requested.
-     * When not all claims were found in the ID token, {@code /userinfo} will be requested supplementary.
+     * When not all configured claims were found in the ID token, and an access token is provided,
+     * Alpine requests the missing claims from the IdP's {@code /userinfo} endpoint.
+     * The UserInfo response is only used if its subject matches the ID token's.
      *
      * @return An authenticated {@link Principal}
      * @throws AlpineAuthenticationException When authentication failed
@@ -135,42 +123,44 @@ public class OidcAuthenticationService implements AuthenticationService {
             return profile;
         };
 
-        OidcProfile idTokenProfile = null;
-        if (idToken != null) {
-            idTokenProfile = idTokenAuthenticator.authenticate(idToken, profileCreator);
-            LOGGER.debug("ID token profile: " + idTokenProfile);
-
-            if (isProfileComplete(idTokenProfile, teamSyncEnabled)) {
-                LOGGER.debug("ID token profile is complete, proceeding to authenticate");
-                return authenticateInternal(idTokenProfile);
-            }
+        if (idToken == null) {
+            LOGGER.warn("Refusing to authenticate without an ID token");
+            throw new AlpineAuthenticationException(AlpineAuthenticationException.CauseType.INVALID_CREDENTIALS);
         }
 
-        OidcProfile userInfoProfile = null;
-        if (accessToken != null) {
-            userInfoProfile = userInfoAuthenticator.authenticate(accessToken, profileCreator);
-            LOGGER.debug("UserInfo profile: " + userInfoProfile);
+        final OidcProfile idTokenProfile = idTokenAuthenticator.authenticate(idToken, profileCreator);
+        LOGGER.debug("ID token profile: " + idTokenProfile);
 
-            if (isProfileComplete(userInfoProfile, teamSyncEnabled)) {
-                LOGGER.debug("UserInfo profile is complete, proceeding to authenticate");
-                return authenticateInternal(userInfoProfile);
-            }
+        if (isProfileComplete(idTokenProfile, teamSyncEnabled)) {
+            LOGGER.debug("ID token profile is complete, proceeding to authenticate");
+            return authenticateInternal(idTokenProfile);
         }
 
-        OidcProfile mergedProfile = null;
-        if (idTokenProfile != null && userInfoProfile != null) {
-            mergedProfile = mergeProfiles(idTokenProfile, userInfoProfile);
-            LOGGER.debug("Merged profile: " + mergedProfile);
-
-            if (isProfileComplete(mergedProfile, teamSyncEnabled)) {
-                LOGGER.debug("Merged profile is complete, proceeding to authenticate");
-                return authenticateInternal(mergedProfile);
-            }
+        if (accessToken == null) {
+            LOGGER.error("ID token profile is incomplete, and no access token was provided to request UserInfo: " + idTokenProfile);
+            throw new AlpineAuthenticationException(AlpineAuthenticationException.CauseType.OTHER);
         }
 
-        LOGGER.error("Unable to assemble complete profile (ID token: " + idTokenProfile +
-                ", UserInfo: " + userInfoProfile + ", Merged: " + mergedProfile + ")");
-        throw new AlpineAuthenticationException(AlpineAuthenticationException.CauseType.OTHER);
+        final OidcProfile userInfoProfile = userInfoAuthenticator.authenticate(accessToken, profileCreator);
+        LOGGER.debug("UserInfo profile: " + userInfoProfile);
+
+        if (!Objects.equals(idTokenProfile.getSubject(), userInfoProfile.getSubject())) {
+            LOGGER.warn("Refusing to authenticate: UserInfo subject " + userInfoProfile.getSubject() +
+                    " does not match ID token subject " + idTokenProfile.getSubject());
+            throw new AlpineAuthenticationException(AlpineAuthenticationException.CauseType.INVALID_CREDENTIALS);
+        }
+
+        final OidcProfile mergedProfile = mergeProfiles(idTokenProfile, userInfoProfile);
+        LOGGER.debug("Merged profile: " + mergedProfile);
+
+        if (!isProfileComplete(mergedProfile, teamSyncEnabled)) {
+            LOGGER.error("Unable to assemble complete profile (ID token: " + idTokenProfile +
+                    ", UserInfo: " + userInfoProfile + ", Merged: " + mergedProfile + ")");
+            throw new AlpineAuthenticationException(AlpineAuthenticationException.CauseType.OTHER);
+        }
+
+        LOGGER.debug("Merged profile is complete, proceeding to authenticate");
+        return authenticateInternal(mergedProfile);
     }
 
     private OidcUser authenticateInternal(final OidcProfile profile) throws AlpineAuthenticationException {
